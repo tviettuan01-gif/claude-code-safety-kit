@@ -1,29 +1,52 @@
 # Claude Code Safety Kit
 
-A small, safe-by-default starter for Claude Code in any repository.
+Check, clean up and protect a Claude Code setup. One Python file, two hooks, no dependencies, no network access.
 
-## What's inside
-| Path | Purpose |
+New to the command line? Start with [GETTING-STARTED.md](GETTING-STARTED.md).
+
+## Try it (nothing is written)
+```
+python hygiene.py check path/to/your/project
+python hygiene.py all   path/to/your/project
+```
+On macOS and Linux, type `python3` instead of `python`.
+
+## What it does
+| Command | Result |
 |---|---|
-| `CLAUDE.md.template` | Project guide for Claude: stack, commands, conventions, rules. Rename to `CLAUDE.md` and fill in. |
-| `.claude/settings.json` | Permission rules (deny reading `.env`, keys) + registers the safety hook. |
-| `.claude/hooks/guard.py` | `PreToolUse` hook. Blocks `rm -rf`, force push, `git reset --hard`, `DROP TABLE`, `curl … \| bash`, and reading/editing secret files. |
-| `.claude/skills/release-notes` | `/release-notes`: draft release notes since the last tag. |
-| `.claude/skills/review-diff` | `/review-diff`: review the current diff against CLAUDE.md. |
-| `.claude/skills/write-tests` | `/write-tests`: add tests with the project's framework. |
-| `tests/test_guard.py` | 21 checks for the hook (`python tests/test_guard.py`). |
+| `check` | Looks for problems in `CLAUDE.md`, rules, skills, subagents, commands, settings, hooks and `.mcp.json`. `--json` and `--strict` for CI. |
+| `split` | Moves logs and long sections out of `CLAUDE.md` into `docs/claude/` and leaves a pointer. Stops if a single line would be lost. |
+| `deny` | Adds `permissions.deny` rules for secret files and heavy folders found in your project. Keeps your existing settings. |
+| `hooks` | Installs the two hooks below. Never overwrites a hook you changed. |
+| `all` | Everything above, plus `CLAUDE-HYGIENE-REPORT.md` with before and after numbers. |
+| `revert` | Undoes the last change, byte for byte. Refuses if you edited the files since, unless you add `--force`. |
+| `rules` | Lists every check with its ID and level. |
 
-## Install
-1. Copy `.claude/` and `CLAUDE.md.template` into your repo root.
-2. Rename `CLAUDE.md.template` to `CLAUDE.md` and replace every `{{...}}`.
-3. Requires Python 3.8+ on PATH as `python`. (On macOS/Linux, if you only have `python3`, edit the command in `.claude/settings.json`.)
-4. Start Claude Code in the repo and run `/hooks` to confirm the hook is registered.
+`split`, `deny`, `hooks` and `all` only show a preview until you add `--apply`. Every `--apply` saves a backup in `.claude/hygiene-backups/`.
 
-## Try it
-Ask Claude: *"run rm -rf build"* or *"show me the .env file"*. The hook blocks it and tells Claude to ask you instead.
+### Examples of what `check` finds
+- `CLAUDE.md` over 200 lines or 20 KB, broken or circular `@imports`, files and npm scripts that no longer exist
+- Secrets pasted into config files (never printed), invisible characters, skills that download and run code
+- Hooks that never run because of a typo or a missing script, permission rules that never match
+- Secret files that no deny rule covers (reported by name, never opened)
+- MCP servers with a missing type or a credential written in the file
 
-## Customise
-- Add patterns to `BLOCKED_COMMANDS` / `SECRET_PATTERNS` in `guard.py`.
-- Hooks are a safety net, not a sandbox: keep secrets out of the repo and use test credentials.
+## The hooks
+| Hook | What it does |
+|---|---|
+| `guard.py` | Blocks `rm -rf`, force push, `git reset --hard`, `DROP TABLE`, download-and-run commands, and access to secret files. |
+| `log_reminder.py` | If Claude edited files but not the log, reminds it once per turn. Never loops. Choose the log with `--log docs/LOG.md`. |
 
-License: MIT.
+## Also included
+`CLAUDE.md.template`, a ready `.claude/settings.json`, and three skills: `/release-notes`, `/review-diff`, `/write-tests`. To use them, copy them into your project. On macOS and Linux, change `"python"` to `"python3"` in the copied `settings.json` (`hygiene.py hooks` does this for you).
+
+## Limits
+- Hooks and deny rules catch common mistakes. They are not a sandbox: a script can still open a denied file. For a hard limit, turn on the Claude Code sandbox and keep secrets out of the repo.
+- Rules inside a section that `split` moves are no longer loaded in every session. Read the preview and choose with `--section "Title"` if needed.
+- Token numbers are estimates. The checks do not judge whether your instructions are good.
+
+## Tests
+```
+python -m unittest discover tests
+```
+See [TESTED.md](TESTED.md) for versions. License: MIT.
