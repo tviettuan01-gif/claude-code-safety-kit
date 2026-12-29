@@ -13,15 +13,15 @@ import re
 import sys
 
 BLOCKED_COMMANDS = [
-    (r"\brm\s+(-[a-zA-Z]*r[a-zA-Z]*f|-[a-zA-Z]*f[a-zA-Z]*r)\b", "recursive force delete (rm -rf)"),
-    (r"\bRemove-Item\b.*-Recurse\b.*-Force\b|\bRemove-Item\b.*-Force\b.*-Recurse\b", "recursive force delete (Remove-Item)"),
-    (r"\bgit\s+push\b.*(--force\b|-f\b|--force-with-lease\b)", "force push"),
-    (r"\bgit\s+reset\s+--hard\b", "git reset --hard"),
-    (r"\bgit\s+clean\s+-[a-zA-Z]*f", "git clean -f"),
+    (r"\brm\b(?=[^;&|\n]*\s(-[a-zA-Z]*r|--recursive))(?=[^;&|\n]*\s(-[a-zA-Z]*f|--force))", "recursive force delete (rm -rf)"),
+    (r"\bRemove-Item\b(?=[^;&|\n]*-Recurse\b)(?=[^;&|\n]*-Force\b)", "recursive force delete (Remove-Item)"),
+    (r"\bgit\b[^;&|\n]*\spush\b[^;&|\n]*\s(--force\b|-f\b|--force-with-lease\b)", "force push"),
+    (r"\bgit\b[^;&|\n]*\sreset\b[^;&|\n]*\s--hard\b", "git reset --hard"),
+    (r"\bgit\b[^;&|\n]*\sclean\b[^;&|\n]*\s(-[a-zA-Z]*f|--force\b)", "git clean -f"),
     (r"\b(DROP|TRUNCATE)\s+(TABLE|DATABASE|SCHEMA)\b", "dropping database objects"),
     (r"\bmkfs(\.\w+)?\b|\bdd\s+if=.*\bof=/dev/", "disk format / overwrite"),
     (r"\bchmod\s+-R\s+777\b", "chmod -R 777"),
-    (r"curl\b[^|]*\|\s*(sh|bash|python)\b|wget\b[^|]*\|\s*(sh|bash)\b", "piping a download into a shell"),
+    (r"\b(curl|wget|iwr|irm)\b[^|]*\|\s*(sudo\s+)?(sh|bash|zsh|python3?|iex)\b", "piping a download into a shell"),
 ]
 
 SECRET_PATTERNS = [
@@ -60,7 +60,7 @@ def main() -> None:
         for pattern, label in BLOCKED_COMMANDS:
             if re.search(pattern, cmd, re.IGNORECASE):
                 block(label)
-        for token in re.split(r"[\s;|&<>]+", cmd):
+        for token in re.split(r"[\s;|&<>=()`]+", cmd):
             token = token.strip("'\"")
             if is_secret_path(token):
                 block(f"command touches a secret file ({token})")
