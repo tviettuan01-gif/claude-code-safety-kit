@@ -25,7 +25,7 @@ import sys
 from collections import Counter
 from pathlib import Path
 
-VERSION = "1.2.1"
+VERSION = "1.3.0"
 KIT = Path(__file__).resolve().parent
 BACKUPS = Path(".claude") / "hygiene-backups"
 REPORT = "CLAUDE-HYGIENE-REPORT.md"
@@ -836,7 +836,7 @@ def dump(data):
 
 # ---------------------------------------------------------------- hooks
 
-def plan_hooks(root, data=None, logs=None, python=None, budget=(), trim=False):
+def plan_hooks(root, data=None, logs=None, python=None, budget=(), trim=False, handover=None):
     path = root / ".claude" / "settings.json"
     data = load_settings(path) if data is None else data
     hooks = data.setdefault("hooks", {})
@@ -848,6 +848,9 @@ def plan_hooks(root, data=None, logs=None, python=None, budget=(), trim=False):
               ("Stop", "memory_budget.py", None, list(budget))]
     if trim:
         wanted.append(("PostToolUse", "trim_output.py", "Bash|PowerShell", []))
+    if handover is not None:
+        events = ["PreCompact", "Stop", "SessionStart"] + ["UserPromptSubmit"] * ("--pause" in handover)
+        wanted += [(event, "handover.py", None, handover) for event in events]
     changes, new = {}, []
     for event, name, matcher, extra in wanted:
         source, target = KIT / ".claude" / "hooks" / name, root / ".claude" / "hooks" / name
@@ -954,6 +957,8 @@ def main(argv=None):
     ap.add_argument("--keep", type=int, default=10, help="archive, hooks: newest log entries that stay (default 10)")
     ap.add_argument("--auto-archive", action="store_true", help="hooks: let the size hook move older log entries by itself")
     ap.add_argument("--trim-output", action="store_true", help="hooks: also shorten long test, build and install output")
+    ap.add_argument("--handover", action="store_true", help="hooks: keep the thread through compactions and into new sessions")
+    ap.add_argument("--pause", action="store_true", help="hooks: --handover, and hold the first message after a long break in a large session once")
     ap.add_argument("--python", metavar="NAME", help="hooks: Python command on the computer that will use them")
     ap.add_argument("--force", action="store_true", help="revert: also when files changed since")
     args = ap.parse_args(argv)
@@ -1005,7 +1010,8 @@ def run(args, root):
             changes[plan["path"]] = dump(data)
     if do in ("hooks", "all"):
         plan = plan_hooks(root, data, args.log, args.python,
-                          ["--limit", str(args.limit), "--keep", str(args.keep)] + ["--auto"] * args.auto_archive, args.trim_output)
+                          ["--limit", str(args.limit), "--keep", str(args.keep)] + ["--auto"] * args.auto_archive, args.trim_output,
+                          ["--pause"] * args.pause if args.handover or args.pause else None)
         hooks = plan["new"]
         show_list("hooks", hooks)
         changes.update(plan["changes"])

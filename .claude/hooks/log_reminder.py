@@ -2,7 +2,7 @@
 """Stop hook: if Claude edited project files this turn but did not update the log, remind it once.
 
 Arguments: files that count as the log, relative to the project. Default: CLAUDE.md, CHANGELOG.md
-and any .md file under docs/claude/.
+and any .md file under docs/claude/ except handover notes.
 
 It compares the log's modification time with the start of the turn, so it does not matter how the
 log was written (Edit tool, shell or script). `stop_hook_active` guarantees one reminder, no loop.
@@ -20,7 +20,8 @@ EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
 def log_files(root, names):
     if names:
         return [root / n for n in names]
-    return [root / "CLAUDE.md", root / ".claude" / "CLAUDE.md", root / "CHANGELOG.md", *root.glob("docs/claude/**/*.md")]
+    return [root / "CLAUDE.md", root / ".claude" / "CLAUDE.md", root / "CHANGELOG.md", 
+            *(p for p in root.glob("docs/claude/**/*.md") if p.parent.name != "handover")]
 
 
 def last_turn(transcript):
