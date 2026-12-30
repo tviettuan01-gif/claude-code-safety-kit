@@ -449,7 +449,142 @@ class Reminder(Case):
         self.assertEqual((p.returncode, p.stdout, p.stderr), (0, "", ""))
 
 
+def log_text(n, newest_first=False, title="## Nhật ký"):
+    days = [f"- {d:02d}-12 · việc {d}\n  - chi tiết {d}" for d in range(1, n + 1)]
+    return "# P\n\n## Rules\n- 01-12 keep this rule\n\n" + title + "\n" + "\n".join(days[::-1] if newest_first else days) + "\n\n## State\nok\n"
+
+
+class Archive(Case):
+    ARCHIVE = "docs/claude/archive/nhật-ký.md"
+
+    def text(self, name):
+        return (self.root / name).read_text(encoding="utf-8")
+
+    def test_preview_writes_nothing(self):
+        self.put("CLAUDE.md", log_text(15))
+        before = self.snapshot()
+        self.assertIn("move 5 older entries", self.run_cli("archive")[1])
+        self.assertEqual(self.snapshot(), before)
+
+    def test_moves_oldest_in_both_orders_and_can_be_undone(self):
+        for newest_first in (False, True):
+            with self.subTest(newest_first=newest_first):
+                original = log_text(15, newest_first)
+                self.put("CLAUDE.md", original)
+                self.run_cli("archive", "--apply")
+                root, old = self.text("CLAUDE.md"), self.text(self.ARCHIVE)
+                self.assertIn("việc 5\n  - chi tiết 5", old)
+                self.assertNotIn("việc 6", old)
+                self.assertIn("việc 6\n  - chi tiết 6", root)
+                self.assertIn("keep this rule", root)
+                self.assertIn(self.ARCHIVE, root)
+                self.assertIn("## State\nok", root)
+                self.run_cli("revert")
+                self.assertEqual(self.text("CLAUDE.md"), original)
+                self.assertFalse((self.root / self.ARCHIVE).exists())
+
+    def test_second_archive_keeps_order(self):
+        for newest_first in (False, True):
+            with self.subTest(newest_first=newest_first):
+                if (self.root / self.ARCHIVE).exists():
+                    (self.root / self.ARCHIVE).unlink()
+                self.put("CLAUDE.md", log_text(20, newest_first))
+                self.run_cli("archive", "--keep", "15", "--apply")
+                self.run_cli("archive", "--keep", "10", "--apply")
+                old = [line for line in self.text(self.ARCHIVE).split("\n") if line.startswith("- ")]
+                days = [int(line[2:4]) for line in old]
+                self.assertEqual(days, sorted(days, reverse=newest_first))
+                self.assertEqual(len(days), 10)
+                self.assertEqual(self.text("CLAUDE.md").count("Older entries:"), 1)
+
+    def test_leaves_these_alone(self):
+        same_day = "## Log\n" + "- 2026-12-01 x\n" * 20
+        decisions = log_text(20, title="## Decision log")
+        fenced = "## Log\n```\n" + "".join(f"- 2026-12-{d:02d} x\n" for d in range(1, 20)) + "```\n"
+        numbers = "## Log\n" + "".join(f"- 1.{d}.0 version\n" for d in range(1, 20))
+        for text in (log_text(10), same_day, decisions, fenced, numbers):
+            with self.subTest(text=text[:40]):
+                self.put("CLAUDE.md", text)
+                self.assertIn("no older", self.run_cli("archive")[1])
+
+    def test_undated_text_after_an_entry_stays(self):
+        self.put("CLAUDE.md", "## Log\n" + "".join(f"- 2026-12-{d:02d} x{d}\n" for d in range(1, 13)).replace("x1\n", "x1\n- standing note\n"))
+        self.run_cli("archive", "--apply")
+        self.assertIn("standing note", self.text("CLAUDE.md"))
+
+    def test_crlf_and_bom(self):
+        self.put("CLAUDE.md", b"\xef\xbb\xbf" + log_text(15).replace("\n", "\r\n").encode("utf-8"))
+        self.run_cli("archive", "--apply")
+        raw = (self.root / "CLAUDE.md").read_bytes()
+        self.assertTrue(raw.startswith(b"\xef\xbb\xbf"))
+        self.assertEqual(raw.count(b"\n"), raw.count(b"\r\n"))
+
+    def test_bad_options(self):
+        with self.assertRaises(SystemExit):
+            self.run_cli("archive", "--keep", "0")
+
+
+class Budget(Reminder):
+    HOOK = KIT / ".claude/hooks/memory_budget.py"
+
+    def output(self, *args, active=False, changed=True):
+        path = self.root / "CLAUDE.md"
+        os.utime(path) if changed else self.age(path)
+        stamp = datetime.fromtimestamp(time.time() - 60, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+        with tempfile.TemporaryDirectory() as tmp:
+            transcript = Path(tmp) / "t.jsonl"
+            transcript.write_text(json.dumps({"type": "user", "timestamp": stamp, "message": {"content": "do it"}}), encoding="utf-8")
+            data = {"stop_hook_active": active, "transcript_path": str(transcript), "cwd": str(self.root)}
+            p = subprocess.run([sys.executable, str(self.HOOK), *args], input=json.dumps(data), capture_output=True,
+                               text=True, env={**os.environ, "CLAUDE_PROJECT_DIR": str(self.root)})
+        self.assertEqual((p.returncode, p.stderr), (0, ""))
+        return json.loads(p.stdout) if p.stdout else {}
+
+    # The inherited reminder tests do not apply to this hook.
+    test_edit_without_log_reminds = test_never_reminds_twice = test_no_edit = None
+    test_log_written_by_any_means = test_edit_outside_project = test_custom_log = None
+
+    def test_under_the_limit_or_unchanged_is_silent(self):
+        self.put("CLAUDE.md", "x\n" * 100)
+        self.assertEqual(self.output("--limit", "1000"), {})
+        self.put("CLAUDE.md", "x\n" * 1000)
+        self.assertEqual(self.output("--limit", "1000", changed=False), {})
+
+    def test_over_the_limit_asks_once(self):
+        self.put("CLAUDE.md", "x\n" * 1000)
+        self.assertEqual(self.output("--limit", "1000")["decision"], "block")
+        self.assertEqual(self.output("--limit", "1000", active=True), {})
+
+    def test_never_writes_without_auto(self):
+        self.put("CLAUDE.md", log_text(30))
+        before = self.snapshot()
+        self.output("--limit", "500")
+        self.assertEqual(self.snapshot(), before)
+
+    def test_auto_archives_then_only_informs(self):
+        self.put("CLAUDE.md", log_text(30))
+        out = self.output("--limit", "800", "--auto")
+        self.assertEqual(set(out), {"systemMessage"})
+        self.assertIn("20 older", out["systemMessage"])
+        self.assertTrue((self.root / Archive.ARCHIVE).is_file())
+
+    def test_wrong_option_never_blocks(self):
+        self.put("CLAUDE.md", "x\n" * 1000)
+        p = subprocess.run([sys.executable, str(self.HOOK), "--limit", "abc"], input="{}", capture_output=True, text=True)
+        self.assertEqual((p.returncode, p.stdout), (0, ""))
+
+    def test_installed_with_the_chosen_limit(self):
+        self.run_cli("hooks", "--limit", "12000", "--auto-archive", "--apply")
+        data = json.loads((self.root / ".claude/settings.json").read_text(encoding="utf-8"))
+        self.assertEqual(data["hooks"]["Stop"][1]["hooks"][0]["args"][1:], ["--limit", "12000", "--keep", "10", "--auto"])
+
+
 class Kit(unittest.TestCase):
+    def test_hook_and_kit_use_the_same_log_titles(self):
+        source = (KIT / ".claude/hooks/memory_budget.py").read_text(encoding="utf-8")
+        self.assertIn(hygiene.LOG_TITLE.pattern[:60], source)
+        self.assertIn("registro|verlauf", source)
+
     def test_kit_passes_its_own_check(self):
         found = {f["rule"] for f in hygiene.Audit(KIT).run().findings}
         self.assertLessEqual(found, {"MEM12"})  # the kit ships a template instead of a CLAUDE.md

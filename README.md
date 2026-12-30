@@ -1,6 +1,6 @@
 # Claude Code Safety Kit
 
-Check, clean up and protect a Claude Code setup. One Python file, two hooks, no dependencies, no network access.
+See where your tokens go, clean up a Claude Code setup, protect it and keep it small. Two Python files, three hooks, no dependencies, no network access.
 
 New to the command line? Start with [GETTING-STARTED.md](GETTING-STARTED.md).
 
@@ -11,18 +11,25 @@ python hygiene.py all   path/to/your/project
 ```
 On macOS and Linux, type `python3` instead of `python`.
 
+## Where do your tokens go?
+```
+python token_report.py
+```
+Adds up the session files on your computer and shows the share of each cost: re-reading the conversation, reloading an old session after a break, new content, answers, subagents, and `CLAUDE.md`. It prints numbers only: no chat text, file names or commands, and projects appear as "Project 1". `--save report.json` writes the same numbers so you can send them to someone. Shares use API list prices; subscription limits may count differently.
+
 ## What it does
 | Command | Result |
 |---|---|
 | `check` | Looks for problems in `CLAUDE.md`, rules, skills, subagents, commands, settings, hooks and `.mcp.json`. `--json` and `--strict` for CI. |
 | `split` | Moves logs and long sections out of `CLAUDE.md` into `docs/claude/` and leaves a pointer. Stops if a single line would be lost. |
+| `archive` | Moves older dated entries from a log section to `docs/claude/archive/` and keeps the newest 10 (`--keep N`). |
 | `deny` | Adds `permissions.deny` rules for secret files and heavy folders found in your project. Keeps your existing settings. |
-| `hooks` | Installs the two hooks below. Never overwrites a hook you changed. |
+| `hooks` | Installs the three hooks below. Never overwrites a hook you changed. |
 | `all` | Everything above, plus `CLAUDE-HYGIENE-REPORT.md` with before and after numbers. |
 | `revert` | Undoes the last change, byte for byte. Refuses if you edited the files since, unless you add `--force`. |
 | `rules` | Lists every check with its ID and level. |
 
-`split`, `deny`, `hooks` and `all` only show a preview until you add `--apply`. Every `--apply` saves a backup in `.claude/hygiene-backups/`.
+`split`, `archive`, `deny`, `hooks` and `all` only show a preview until you add `--apply`. Every `--apply` saves a backup in `.claude/hygiene-backups/`.
 
 ### Examples of what `check` finds
 - `CLAUDE.md` over 200 lines or 20 KB, broken or circular `@imports`, files and npm scripts that no longer exist
@@ -36,6 +43,7 @@ On macOS and Linux, type `python3` instead of `python`.
 |---|---|
 | `guard.py` | Blocks `rm -rf`, force push, `git reset --hard`, `DROP TABLE`, download-and-run commands, and access to secret files. |
 | `log_reminder.py` | If Claude edited files but not the log, reminds it once per turn. Never loops. Choose the log with `--log docs/LOG.md`. |
+| `memory_budget.py` | If `CLAUDE.md` changed and is over the limit (`--limit`, default 20000 bytes), asks Claude once to move detail out. With `--auto-archive` it first moves older log entries by itself. |
 
 ## Also included
 `CLAUDE.md.template`, a ready `.claude/settings.json`, and three skills: `/release-notes`, `/review-diff`, `/write-tests`. To use them, copy them into your project. On macOS and Linux, change `"python"` to `"python3"` in the copied `settings.json` (`hygiene.py hooks` does this for you).

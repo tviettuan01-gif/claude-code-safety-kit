@@ -4,7 +4,8 @@
   python hygiene.py check  [PROJECT]            find problems (never writes)
   python hygiene.py split  [PROJECT] [--apply]  move long/log sections out of CLAUDE.md
   python hygiene.py deny   [PROJECT] [--apply]  add permissions.deny rules for secrets and heavy folders
-  python hygiene.py hooks  [PROJECT] [--apply]  install the guard and log-reminder hooks
+  python hygiene.py archive [PROJECT] [--apply] move older dated log entries out of CLAUDE.md, keep the newest
+  python hygiene.py hooks  [PROJECT] [--apply]  install the guard, log-reminder and size-limit hooks
   python hygiene.py all    [PROJECT] [--apply]  everything above + before/after report
   python hygiene.py revert [PROJECT]            undo the last --apply
   python hygiene.py rules                       list every check
@@ -15,6 +16,7 @@ Python 3.8+, standard library only, no network access. MIT License.
 import argparse
 import datetime as dt
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -23,7 +25,7 @@ import sys
 from collections import Counter
 from pathlib import Path
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 KIT = Path(__file__).resolve().parent
 BACKUPS = Path(".claude") / "hygiene-backups"
 REPORT = "CLAUDE-HYGIENE-REPORT.md"
@@ -724,6 +726,35 @@ def plan_split(root, wanted=None, max_lines=40, folder="docs/claude"):
             "after": (len(text.encode(new_root)), len(new_root.splitlines()))}
 
 
+# ---------------------------------------------------------------- archive
+
+def plan_archive(root, keep=10):
+    """Uses the logic of the memory_budget.py hook, so the command and the hook always agree."""
+    source = KIT / ".claude" / "hooks" / "memory_budget.py"
+    if not source.is_file():
+        raise HygieneError(f"Kit file missing: {source}")
+    spec = importlib.util.spec_from_file_location("memory_budget", source)
+    budget = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(budget)
+    path = next((p for p in (root / "CLAUDE.md", root / ".claude" / "CLAUDE.md") if p.is_file()), None)
+    if not path:
+        return None
+    try:
+        changes, moved = budget.archive_changes(root, path, keep)
+    except ValueError as e:  # includes UnicodeDecodeError
+        raise HygieneError(f"{path.name}: {e}. Nothing was changed.")
+    return {"path": path, "changes": changes, "moved": moved, "folder": budget.FOLDER} if moved else None
+
+
+def show_archive(plan):
+    if not plan:
+        print("archive: no older dated log entries to move.")
+        return
+    print(f"archive: {plan['path'].name} {plan['path'].stat().st_size:,} -> {len(plan['changes'][plan['path']]):,} bytes (0 lines lost)")
+    for title, name, _, _, count in plan["moved"]:
+        print(f'  move {count} older entries of "{title}" -> {plan["folder"]}/{name}.md')
+
+
 # ---------------------------------------------------------------- deny
 
 SECRET_NAME = re.compile(r"^\.env(?:\..+)?$|\.(?:pem|key|p12|pfx)$|^id_(?:rsa|ed25519|ecdsa)$|^credentials(?:\.json)?$"
@@ -805,7 +836,7 @@ def dump(data):
 
 # ---------------------------------------------------------------- hooks
 
-def plan_hooks(root, data=None, logs=None, python=None):
+def plan_hooks(root, data=None, logs=None, python=None, budget=()):
     path = root / ".claude" / "settings.json"
     data = load_settings(path) if data is None else data
     hooks = data.setdefault("hooks", {})
@@ -813,7 +844,8 @@ def plan_hooks(root, data=None, logs=None, python=None):
         raise HygieneError(f"{path}: hooks has an unexpected format. Nothing was changed.")
     python = python or ("python" if os.name == "nt" else "python3")
     wanted = [("PreToolUse", "guard.py", "Bash|PowerShell|Read|Edit|Write|NotebookEdit", []),
-              ("Stop", "log_reminder.py", None, logs or [])]
+              ("Stop", "log_reminder.py", None, logs or []),
+              ("Stop", "memory_budget.py", None, list(budget))]
     changes, new = {}, []
     for event, name, matcher, extra in wanted:
         source, target = KIT / ".claude" / "hooks" / name, root / ".claude" / "hooks" / name
@@ -908,7 +940,7 @@ def main(argv=None):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="replace")
     ap = argparse.ArgumentParser(prog="hygiene.py", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("command", choices=["check", "split", "deny", "hooks", "all", "revert", "rules"])
+    ap.add_argument("command", choices=["check", "split", "archive", "deny", "hooks", "all", "revert", "rules"])
     ap.add_argument("project", nargs="?", default=".")
     ap.add_argument("--apply", action="store_true", help="write the changes (a backup is made first)")
     ap.add_argument("--json", action="store_true", help="check: machine-readable output")
@@ -916,9 +948,14 @@ def main(argv=None):
     ap.add_argument("--section", action="append", metavar="TITLE", help='split: move only "## " sections matching TITLE (repeatable)')
     ap.add_argument("--max-lines", type=int, default=40, help="split: longest section to keep (default 40)")
     ap.add_argument("--log", action="append", metavar="FILE", help="hooks: file that counts as the log (repeatable)")
+    ap.add_argument("--limit", type=int, default=MAX_MEMORY_BYTES, help="hooks: size limit for CLAUDE.md in bytes (default 20000)")
+    ap.add_argument("--keep", type=int, default=10, help="archive, hooks: newest log entries that stay (default 10)")
+    ap.add_argument("--auto-archive", action="store_true", help="hooks: let the size hook move older log entries by itself")
     ap.add_argument("--python", metavar="NAME", help="hooks: Python command on the computer that will use them")
     ap.add_argument("--force", action="store_true", help="revert: also when files changed since")
     args = ap.parse_args(argv)
+    if args.keep < 1 or args.limit < 1000:
+        ap.error("--keep must be at least 1 and --limit at least 1000")
     if args.command == "rules":
         for rule, (level, title) in RULES.items():
             print(f"{rule}  {level:5}  {title}")
@@ -952,6 +989,10 @@ def run(args, root):
         show_split(split)
         if split:
             changes.update(split["changes"])
+    if do == "archive":
+        plan = plan_archive(root, args.keep)
+        show_archive(plan)
+        changes.update(plan["changes"] if plan else {})
     data = None
     if do in ("deny", "all"):
         plan = plan_deny(root)
@@ -960,7 +1001,8 @@ def run(args, root):
         if deny:
             changes[plan["path"]] = dump(data)
     if do in ("hooks", "all"):
-        plan = plan_hooks(root, data, args.log, args.python)
+        plan = plan_hooks(root, data, args.log, args.python,
+                          ["--limit", str(args.limit), "--keep", str(args.keep)] + ["--auto"] * args.auto_archive)
         hooks = plan["new"]
         show_list("hooks", hooks)
         changes.update(plan["changes"])

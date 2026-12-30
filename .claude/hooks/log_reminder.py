@@ -70,6 +70,7 @@ def main():
     print(json.dumps({"decision": "block", "reason":
                       f"You edited {', '.join(sorted(set(inside))[:5])} but {where} was not updated this turn. "
                       "If there is a decision, rule or result worth keeping, record it briefly now. "
+                      "Dated history belongs in the log, not in the rules part of CLAUDE.md. "
                       "If not, just say that nothing needs recording."}))
 
 

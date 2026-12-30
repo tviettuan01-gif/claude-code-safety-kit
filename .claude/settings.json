@@ -44,6 +44,16 @@
             "timeout": 15
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": ["${CLAUDE_PROJECT_DIR}/.claude/hooks/memory_budget.py", "--limit", "20000", "--keep", "10"],
+            "timeout": 15
+          }
+        ]
       }
     ]
   }
