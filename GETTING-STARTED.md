@@ -19,6 +19,14 @@ python "C:\Users\you\Downloads\claude-code-safety-kit\hygiene.py" check "C:\work
 ```
 Press Enter. `ERROR` means something is broken or unsafe, `WARN` is worth fixing, `INFO` is a suggestion.
 
+To see where your tokens go, run the two reports. They only read, and change nothing:
+```
+python "C:\Users\you\Downloads\claude-code-safety-kit\token_report.py"
+```
+```
+python "C:\Users\you\Downloads\claude-code-safety-kit\context_check.py"
+```
+
 ## 4. Preview the clean-up
 Run the same command with `all` instead of `check`. It lists what would move and what would be added. Nothing is written yet.
 

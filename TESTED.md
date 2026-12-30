@@ -7,8 +7,9 @@
 | 2026-12-29 | Both hooks in a live Claude Code 2.1.358 session | Windows 11 | 3.12.10 | `rm -rf` and a script reading `.env` blocked; one log reminder, no loop |
 | 2026-12-30 | `archive` + `split` on copies of three real files (43 to 82 KB) | Windows 11 | 3.12.10 | 0 lines lost in each, `revert` identical |
 | 2026-12-30 | `token_report.py` on 75 real sessions | Windows 11 | 3.12.10 | Ran; shares close to a separate earlier calculation |
+| 2026-12-30 | `context_check.py` on 75 real sessions | Windows 11 | 3.12.10 | Ran; found 26 of 64 listed items unused. `trim_output.py` would have saved 0% on this computer, so it stays optional |
 
-`memory_budget.py` has automated tests with simulated input. It has not been tried in a live session yet.
+`memory_budget.py` and `trim_output.py` have automated tests with simulated input. They have not been tried in a live session yet.
 
 The checks follow the official Claude Code documentation as read on 2026-12-29.
 

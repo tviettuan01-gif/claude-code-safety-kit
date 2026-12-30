@@ -1,6 +1,6 @@
 # Claude Code Safety Kit
 
-See where your tokens go, clean up a Claude Code setup, protect it and keep it small. Two Python files, three hooks, no dependencies, no network access.
+See where your tokens go, clean up a Claude Code setup, protect it and keep it small. Plain Python, no dependencies, no network access.
 
 New to the command line? Start with [GETTING-STARTED.md](GETTING-STARTED.md).
 
@@ -17,6 +17,14 @@ python token_report.py
 ```
 Adds up the session files on your computer and shows the share of each cost: re-reading the conversation, reloading an old session after a break, new content, answers, subagents, and `CLAUDE.md`. It prints numbers only: no chat text, file names or commands, and projects appear as "Project 1". `--save report.json` writes the same numbers so you can send them to someone. Shares use API list prices; subscription limits may count differently.
 
+## What fills a new session?
+```
+python context_check.py
+```
+Shows how many tokens a session uses before any work, and which plugins, MCP servers and skills were listed but never used in the last 30 days, with the place to turn each one off. It changes nothing. Most of a new session is Claude Code itself, which you cannot remove; this shows the part you can. Names stay on your screen: `--save` writes numbers only.
+
+It also replays your past command output through `trim_output.py` and tells you whether that hook is worth installing.
+
 ## What it does
 | Command | Result |
 |---|---|
@@ -24,7 +32,7 @@ Adds up the session files on your computer and shows the share of each cost: re-
 | `split` | Moves logs and long sections out of `CLAUDE.md` into `docs/claude/` and leaves a pointer. Stops if a single line would be lost. |
 | `archive` | Moves older dated entries from a log section to `docs/claude/archive/` and keeps the newest 10 (`--keep N`). |
 | `deny` | Adds `permissions.deny` rules for secret files and heavy folders found in your project. Keeps your existing settings. |
-| `hooks` | Installs the three hooks below. Never overwrites a hook you changed. |
+| `hooks` | Installs the hooks below (the last one only with `--trim-output`). Never overwrites a hook you changed. |
 | `all` | Everything above, plus `CLAUDE-HYGIENE-REPORT.md` with before and after numbers. |
 | `revert` | Undoes the last change, byte for byte. Refuses if you edited the files since, unless you add `--force`. |
 | `rules` | Lists every check with its ID and level. |
@@ -44,6 +52,7 @@ Adds up the session files on your computer and shows the share of each cost: re-
 | `guard.py` | Blocks `rm -rf`, force push, `git reset --hard`, `DROP TABLE`, download-and-run commands, and access to secret files. |
 | `log_reminder.py` | If Claude edited files but not the log, reminds it once per turn. Never loops. Choose the log with `--log docs/LOG.md`. |
 | `memory_budget.py` | If `CLAUDE.md` changed and is over the limit (`--limit`, default 20000 bytes), asks Claude once to move detail out. With `--auto-archive` it first moves older log entries by itself. |
+| `trim_output.py` | Optional. Shortens long output of successful tests, builds and installs: first and last lines plus every error or warning. The full text stays in `.claude/command-output/`. Commands that read or search files, and failed commands, are never touched. |
 
 ## Also included
 `CLAUDE.md.template`, a ready `.claude/settings.json`, and three skills: `/release-notes`, `/review-diff`, `/write-tests`. To use them, copy them into your project. On macOS and Linux, change `"python"` to `"python3"` in the copied `settings.json` (`hygiene.py hooks` does this for you).

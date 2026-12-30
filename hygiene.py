@@ -25,7 +25,7 @@ import sys
 from collections import Counter
 from pathlib import Path
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 KIT = Path(__file__).resolve().parent
 BACKUPS = Path(".claude") / "hygiene-backups"
 REPORT = "CLAUDE-HYGIENE-REPORT.md"
@@ -836,7 +836,7 @@ def dump(data):
 
 # ---------------------------------------------------------------- hooks
 
-def plan_hooks(root, data=None, logs=None, python=None, budget=()):
+def plan_hooks(root, data=None, logs=None, python=None, budget=(), trim=False):
     path = root / ".claude" / "settings.json"
     data = load_settings(path) if data is None else data
     hooks = data.setdefault("hooks", {})
@@ -846,6 +846,8 @@ def plan_hooks(root, data=None, logs=None, python=None, budget=()):
     wanted = [("PreToolUse", "guard.py", "Bash|PowerShell|Read|Edit|Write|NotebookEdit", []),
               ("Stop", "log_reminder.py", None, logs or []),
               ("Stop", "memory_budget.py", None, list(budget))]
+    if trim:
+        wanted.append(("PostToolUse", "trim_output.py", "Bash|PowerShell", []))
     changes, new = {}, []
     for event, name, matcher, extra in wanted:
         source, target = KIT / ".claude" / "hooks" / name, root / ".claude" / "hooks" / name
@@ -951,6 +953,7 @@ def main(argv=None):
     ap.add_argument("--limit", type=int, default=MAX_MEMORY_BYTES, help="hooks: size limit for CLAUDE.md in bytes (default 20000)")
     ap.add_argument("--keep", type=int, default=10, help="archive, hooks: newest log entries that stay (default 10)")
     ap.add_argument("--auto-archive", action="store_true", help="hooks: let the size hook move older log entries by itself")
+    ap.add_argument("--trim-output", action="store_true", help="hooks: also shorten long test, build and install output")
     ap.add_argument("--python", metavar="NAME", help="hooks: Python command on the computer that will use them")
     ap.add_argument("--force", action="store_true", help="revert: also when files changed since")
     args = ap.parse_args(argv)
@@ -1002,7 +1005,7 @@ def run(args, root):
             changes[plan["path"]] = dump(data)
     if do in ("hooks", "all"):
         plan = plan_hooks(root, data, args.log, args.python,
-                          ["--limit", str(args.limit), "--keep", str(args.keep)] + ["--auto"] * args.auto_archive)
+                          ["--limit", str(args.limit), "--keep", str(args.keep)] + ["--auto"] * args.auto_archive, args.trim_output)
         hooks = plan["new"]
         show_list("hooks", hooks)
         changes.update(plan["changes"])
