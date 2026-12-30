@@ -14,7 +14,7 @@
 | 2026-12-30 | `handover.py` through `/compact` and `/clear`, live | Windows 11 | 3.12.10 | The summary kept rules, reasons and open work; the empty session found the note from "continue the unfinished work" and did the right task |
 | 2026-12-30 | `token_report.py --changed` with made-up change dates on real sessions | Windows 11 | 3.12.10 | Never reported a saving that was not there. With a simulated saving it found 20% in 3 of 10 cases, 30% in 9 of 10 |
 
-`/memory-quiz`: the first live run showed that it needs a new session; this is now checked by the skill. A full before and after run has not been done yet.
+`/memory-quiz`: the first live run showed that it needs a new session; this is now checked by the skill. Then a full run on a made-up project (2026-12-30, Claude Code desktop app): `CLAUDE.md` went from 2,777 to 740 bytes, 10 of 10 right before and after. After the cleanup, the answers about moved detail came from opening the moved files. One small project, one run each.
 
 The other parts of `handover.py` (reopened session, `--pause`) have automated tests with simulated input. They have not been tried in a live session yet.
 
