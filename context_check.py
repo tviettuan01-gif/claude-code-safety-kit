@@ -170,6 +170,8 @@ def scan(root, since=0, only="", hook=None):
                         texts = [result[k] for k in ("stdout", "stderr") if isinstance(result.get(k), str)]
                         c = output[kind_of(command, hook.is_noisy)]
                         c.update(count=1, chars=sum(map(len, texts)))
+                        if any("[Shortened by trim_output.py." in t[-300:] for t in texts):
+                            c["already_short"] += 1  # the session file holds the short version
                         if hook.is_noisy(command) and not result.get("persistedOutputPath"):
                             c["trimmed"] += sum(len(t) - len(s) for t in texts for s in [hook.shorten(t)] if s is not None)
                 if e.get("type") != "assistant":
@@ -245,6 +247,10 @@ def show(s):
         print("\nCommand output Claude received, by kind")
         for kind, c in s["output"].items():
             print(f"  {100 * c.get('chars', 0) / chars:5.1f}%  {c['count']:>6,} commands  {kind}")
+        active = sum(c.get("already_short", 0) for c in s["output"].values())
+        if active:
+            print(f"  trim_output.py is active: it shortened {active:,} of these results. What it saved is not visible here.")
+            return
         saved = 100 * sum(c.get("trimmed", 0) for c in s["output"].values()) / chars
         print(f"  trim_output.py would have removed {saved:.1f}% of all command output. "
               + ("Worth trying: `python hygiene.py hooks --trim-output`." if saved >= 5 else "Not worth installing here."))

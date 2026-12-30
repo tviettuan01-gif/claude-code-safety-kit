@@ -159,6 +159,16 @@ class Context(Folder):
         self.assertGreater(out["tests, builds, installs"]["trimmed"], len(LOG) * .7)
         self.assertNotIn("trimmed", out["reading files"])
 
+    def test_hook_already_active(self):
+        short = {"stdout": "x\n[Shortened by trim_output.py. Full output: y]", "stderr": ""}
+        self.put("p/a.jsonl", *START, answer(call("Bash", "1", command="pytest")),
+                 {"type": "user", "toolUseResult": short, "message": {"content": [{"type": "tool_result", "tool_use_id": "1"}]}})
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            cc.show(self.summary())
+        self.assertIn("is active: it shortened 1", out.getvalue())
+        self.assertNotIn("Not worth", out.getvalue())
+
     def test_broken_lines_and_unknown_shapes(self):
         self.put("p/a.jsonl", "{broken", "[1]", attach(type="skill_listing", names=5, content=None),
                  attach(type="deferred_tools_delta", addedLines="x"), attach(type="new thing"),

@@ -25,7 +25,7 @@ import sys
 from collections import Counter
 from pathlib import Path
 
-VERSION = "1.2.0"
+VERSION = "1.2.1"
 KIT = Path(__file__).resolve().parent
 BACKUPS = Path(".claude") / "hygiene-backups"
 REPORT = "CLAUDE-HYGIENE-REPORT.md"
