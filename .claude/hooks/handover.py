@@ -30,6 +30,7 @@ FOLDER = "docs/claude/handover"
 BREAK = 3600
 MAX_NOTE = 6000
 EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
+FROM_ELSEWHERE = re.compile(r"<(?:cross-session-message|agent-message|task-notification|side-sessions-event|ci-monitor-event)\b")
 KEEP = """Keep these in the summary, as exact as they were said:
 - what the user wants in the end, and every rule, correction or limit the user gave
 - decisions, each with its reason, and what was tried and rejected
@@ -87,6 +88,12 @@ def growth(sizes, since):
     return total
 
 
+def later_work(sizes, saved):
+    """Tokens of work after a note was saved. The first request after it only confirms the note."""
+    after = [when for when, _ in sizes if when > saved]
+    return growth(sizes, after[0]) if after else 0
+
+
 def ago(when):
     minutes = max(0, time.time() - when) / 60
     if minutes < 90:
@@ -113,7 +120,7 @@ def before_compaction(data, root, args):
             names.append(shown)
     print(KEEP)
     if names:
-        print(f"Files edited so far, newest first (list them): {', '.join(names[:40])}"
+        print(f"Files changed with the edit tools, newest first (list them, and add files written by shell commands): {', '.join(names[:40])}"
               + (f" and {len(names) - 40} more" if len(names) > 40 else ""))
 
 
@@ -148,7 +155,7 @@ def session_start(data, root, args):
         week = time.time() - 7 * 86400
         notes = sorted((p for p in (root / FOLDER).glob("*.md") if p.stat().st_mtime > week), key=lambda p: -p.stat().st_mtime)
         if notes:
-            lines = [f"- {FOLDER}/{p.name}, {ago(p.stat().st_mtime)}: {title(p)}" for p in notes[:5]]
+            lines = [f"- {FOLDER}/{p.name}, {ago(p.stat().st_mtime)}: {title(p)}{outdated(p, data)}" for p in notes[:5]]
             context("Handover notes from earlier sessions. If the user wants to continue one of these, read that file first and "
                     "check its claims against the project. Otherwise ignore them.\n" + "\n".join(lines))
     elif source in ("resume", "fork") and not args.pause:
@@ -165,6 +172,18 @@ def title(path):
         return next((line.strip("# \r\n")[:120] for line in f if line.strip("# \r\n")), "no title")
 
 
+def outdated(note, data):
+    """A warning when the session that wrote the note went on working afterwards."""
+    try:
+        for log in Path(data["transcript_path"]).parent.glob(note.stem + "*.jsonl"):
+            more = later_work(read_session(log)[0], note.stat().st_mtime)
+            if more > 1000:
+                return f" (that session went on for about {more:,} tokens after saving it: open points may be done already)"
+    except (OSError, KeyError, ValueError):
+        pass
+    return ""
+
+
 def context(text):
     print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text}}))
 
@@ -175,15 +194,15 @@ def choices(root, data):
         return "For a different task, start a new session instead. There is no handover note for this one yet."
     sizes, _ = read_session(data["transcript_path"])
     saved = note.stat().st_mtime
-    newer = growth(sizes, saved)
+    newer = later_work(sizes, saved)
     return (f'Cheaper: start a new session and write "continue from {FOLDER}/{note.name}". The note was saved {ago(saved)}'
-            + (f"; about {newer:,} tokens of work after it are not in it." if newer > 5000 else "."))
+            + (f"; about {newer:,} tokens of work after it are not in it." if newer > 1000 else "."))
 
 
 def before_prompt(data, root, args):
-    prompt = data.get("prompt") or ""
+    prompt = re.sub(r"^\s*(?:<system-reminder>.*?</system-reminder>\s*)+", "", data.get("prompt") or "", flags=re.S)
     # Commands, messages from the app or other sessions, and prompts with images are never held back.
-    if not args.pause or not prompt.strip() or prompt.lstrip()[0] in "/<!#" or data.get("attachments"):
+    if not args.pause or not prompt.strip() or prompt.lstrip()[0] in "/<!#" or data.get("attachments") or FROM_ELSEWHERE.search(prompt[:2000]):
         return
     sizes, _ = read_session(data["transcript_path"])
     if not sizes or sizes[-1][1] < args.at or time.time() - sizes[-1][0] < BREAK:

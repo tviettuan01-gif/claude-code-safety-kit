@@ -114,6 +114,15 @@ class Handover(unittest.TestCase):
             self.assertNotIn("Next: tax", text)
             self.assertNotIn("Too old", text)
 
+    def test_pointer_warns_when_work_went_on(self):
+        self.save_note(minutes_ago=10)
+        own = self.log.with_name(SESSION + ".jsonl")
+        def pointer(*entries):
+            own.write_text("\n".join(json.dumps(e) for e in entries))
+            return self.run_hook("SessionStart", source="clear")
+        self.assertNotIn("went on", pointer(turn(11, 90_000), turn(9, 91_200)))  # only confirms the note
+        self.assertIn("went on for about 2,100 tokens", pointer(turn(11, 90_000), turn(9, 91_000), turn(8, 93_100)))
+
     def test_reopened_session_shows_the_cost(self):
         old = dict(source="resume", context_tokens=353_000, prompt_cache_likely_expired=True, estimated_cache_write_usd=2.8)
         self.assertIn("353,000 tokens", self.run_hook("SessionStart", **old))
@@ -123,9 +132,9 @@ class Handover(unittest.TestCase):
         self.assertEqual(self.run_hook("SessionStart", "--pause", **old), "")  # the pause says it instead
 
     def test_pause_holds_the_message_once(self):
-        self.session(turn(200, 100_000), turn(180, 300_000))
+        self.session(turn(200, 100_000), turn(189, 101_000), turn(180, 301_000))
         self.save_note(minutes_ago=190)
-        out = json.loads(self.run_hook("UserPromptSubmit", "--pause", prompt="next step"))
+        out = json.loads(self.run_hook("UserPromptSubmit", "--pause", prompt="<system-reminder>\nx\n</system-reminder>\nnext step"))
         self.assertEqual(out["decision"], "block")
         self.assertIn('continue from docs/claude/handover/0123abcd.md', out["reason"])
         self.assertIn("about 200,000 tokens of work after it", out["reason"])
@@ -134,7 +143,7 @@ class Handover(unittest.TestCase):
     def test_pause_lets_these_through(self):
         self.session(turn(180, 300_000))
         self.assertEqual(self.run_hook("UserPromptSubmit", prompt="hi"), "")
-        for prompt in ("/clear", "<task-notification>", "! ls", " "):
+        for prompt in ("/clear", "<task-notification>", "Another session sent a message:\n<cross-session-message from=\"x\">hi", "! ls", " "):
             self.assertEqual(self.run_hook("UserPromptSubmit", "--pause", prompt=prompt), "", prompt)
         self.assertEqual(self.run_hook("UserPromptSubmit", "--pause", prompt="see", attachments=[{"type": "image"}]), "")
         for entries in ([turn(30, 300_000)], [turn(180, 90_000)], [turn(180, 300_000), compacted(170)]):
