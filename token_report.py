@@ -5,6 +5,7 @@
   python token_report.py --days 7            a shorter period
   python token_report.py --project my-app    only projects whose folder name contains "my-app"
   python token_report.py --save report.json  also save the numbers to send to someone
+  python token_report.py --changed 2026-12-15   compare the days before and after a change on that date
 
 Privacy: it reads message sizes, times and model names. It never prints or saves chat text, file names
 or commands. Projects appear as "Project 1", "Project 2"; --names shows real names on screen only.
@@ -12,15 +13,18 @@ No network access. Python 3.8+, standard library only. MIT License.
 """
 import argparse
 import json
+import math
 import os
+import random
+import re
 import statistics
 import sys
 import time
 from collections import Counter, defaultdict
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 PRICES_READ = "2026-12-30"
 # USD per million tokens: input, 5-minute cache write, 1-hour cache write, cache read, output.
 # Source: platform.claude.com/docs/en/about-claude/pricing. The longest matching name wins.
@@ -38,6 +42,9 @@ PRICES = {
 }
 HAIKU_55_LONG = (.50, .625, 1, .05, 2.50)  # prompts over 100,000 tokens
 LARGE = 200_000
+# Comparing two periods uses one price list for every model, so switching models does not look like a saving.
+SAME_PRICE = PRICES["claude-opus-5-6"]
+REMINDERS = re.compile(r"^\s*(?:<system-reminder>.*?</system-reminder>\s*)+", re.S)
 LABELS = [("reread", "Re-reading the conversation on every request"),
           ("reload_break", "Reloading an old conversation after a break"),
           ("reload_other", "Reloading for another reason (model switch, settings)"),
@@ -59,10 +66,10 @@ def estimate_tokens(text):
 
 
 def session_events(path):
-    """Yields ("compact",) and ("request", id, model, time, usage, cwd, side). Skips everything else."""
+    """Yields ("compact",), ("message", time) and ("request", id, model, time, usage, cwd, side)."""
     with open(path, encoding="utf-8", errors="replace") as f:
         for line in f:
-            if '"usage"' not in line and "compact_boundary" not in line:
+            if '"usage"' not in line and "compact_boundary" not in line and ('"user"' not in line or '"tool_result"' in line):
                 continue
             try:
                 e = json.loads(line)
@@ -74,6 +81,9 @@ def session_events(path):
                 yield ("compact",)
                 continue
             m = e.get("message")
+            if e.get("type") == "user" and isinstance(m, dict) and typed_by_user(e, m.get("content")):
+                yield "message", e.get("timestamp")
+                continue
             if e.get("type") != "assistant" or not isinstance(m, dict) or not isinstance(m.get("usage"), dict):
                 continue
             try:
@@ -84,6 +94,20 @@ def session_events(path):
                 yield "request", m["id"], m["model"], when, m["usage"], e.get("cwd"), bool(e.get("isSidechain"))
 
 
+def typed_by_user(entry, content):
+    """Only whether a person wrote it: the text is not kept."""
+    if entry.get("isMeta") or entry.get("isCompactSummary") or entry.get("isSidechain"):
+        return False
+    origin = entry.get("origin")
+    origin = origin.get("kind") if isinstance(origin, dict) else origin
+    if origin:
+        return origin == "human"
+    if isinstance(content, list):
+        content = "\n".join(b["text"] for b in content if isinstance(b, dict) and isinstance(b.get("text"), str))
+    text = REMINDERS.sub("", content) if isinstance(content, str) else ""
+    return bool(text.strip()) and not text.lstrip().startswith("<")
+
+
 def requests_of(path):
     """One entry per request: a long answer is stored on several lines, and the last one has the final numbers."""
     order, data = [], {}
@@ -91,12 +115,15 @@ def requests_of(path):
         if ev[0] == "compact":
             order.append(None)
             continue
+        if ev[0] == "message":
+            order.append(ev)
+            continue
         if ev[1] not in data:
             order.append(ev[1])
             data[ev[1]] = ev
         else:
             data[ev[1]] = data[ev[1]][:4] + (ev[4],) + data[ev[1]][5:]
-    return [data[i] if i else None for i in order]
+    return [data[i] if isinstance(i, str) else i for i in order]
 
 
 def analyse(root, since=0, only=""):
@@ -113,6 +140,16 @@ def analyse(root, since=0, only=""):
         for ev in requests_of(path):
             if ev is None:
                 compacted = True
+                continue
+            if ev[0] == "message":
+                try:
+                    when = datetime.fromisoformat(ev[1].replace("Z", "+00:00")).timestamp()
+                except (ValueError, AttributeError):
+                    continue
+                if ev[1] not in seen and when >= since and not sub_file:
+                    seen.add(ev[1])
+                    for b in targets:
+                        b["days"][date.fromtimestamp(when)]["messages"] += 1
                 continue
             _, rid, model, when, usage, cwd, side = ev
             n = {k: usage.get(k) or 0 for k in ("input_tokens", "cache_creation_input_tokens",
@@ -146,11 +183,14 @@ def analyse(root, since=0, only=""):
                         cost["new"] += fresh + (write - reload) * p_write
                         for b in targets:
                             b["contexts"].append(context)
+                            b["days"][date.fromtimestamp(when)].update(
+                                requests=1, context_tokens=context, reloaded_tokens=reload if gap > window else 0)
                             b["above_large"] += max(0, read - LARGE) * p_read
                             if not counted:
                                 b["sessions"] += 1
                                 if last is None:  # not a resumed or forked one
                                     b["starts"].append(context)
+                                    b["days"][date.fromtimestamp(when)].update(starts=1, start_tokens=context)
                             if previous and previous > LARGE and gap > 3600:
                                 b["long_breaks"] += 1
                                 b["long_breaks_reloaded"] += bool(missed)
@@ -159,8 +199,11 @@ def analyse(root, since=0, only=""):
                                 b["break_rates"].append(p_write)
                             b["memory_weight"][cwd or ""] += (p_write if not counted or missed or compacted else p_read)
                         counted = True
+                    s_in, s5, s60, s_read, s_out = SAME_PRICE
+                    same = (n["input_tokens"] * s_in + (write - hour) * s5 + hour * s60 + read * s_read + n["output_tokens"] * s_out) / 1e6
                     for b in targets:
                         b["cost"].update(cost)
+                        b["days"][date.fromtimestamp(when)].update({"cost": same, "model:" + model: same})
             if not (side or sub_file):
                 last, previous, compacted = when, context, False
                 window = 3600 if hour or not write else 300
@@ -170,7 +213,7 @@ def analyse(root, since=0, only=""):
 def new_bucket():
     return {"requests": 0, "sessions": 0, "cost": Counter(), "contexts": [], "starts": [], "above_large": 0.0,
             "long_breaks": 0, "long_breaks_reloaded": 0, "break_reload_tokens": [], "break_rates": [],
-            "memory_weight": Counter(), "unpriced": Counter()}
+            "memory_weight": Counter(), "unpriced": Counter(), "days": defaultdict(Counter)}
 
 
 def memory_cost(bucket):
@@ -205,6 +248,66 @@ def summarise(bucket):
                                 "keep_context_under_200k": pct(bucket["above_large"])},
         "requests_without_a_known_price": sum(bucket["unpriced"].values()),
     }
+
+
+def compare(days, changed, before_days=30):
+    """Cost per message before and after a date, and whether the difference is larger than the usual ups and downs."""
+    groups = ([], [])
+    for day, c in days.items():
+        if c["cost"] and (changed - day).days <= before_days and day != changed:  # the day itself is mixed
+            groups[day > changed].append(c)
+    out = {"changed": changed.isoformat()}
+    for name, group in zip(("before", "after"), groups):
+        cost, messages = sum(c["cost"] for c in group), sum(c["messages"] for c in group)
+        models = Counter()
+        for c in group:
+            models.update({k[6:]: v for k, v in c.items() if k.startswith("model:")})
+        def mean(top, bottom):
+            below = sum(c[bottom] for c in group)
+            return round(sum(c[top] for c in group) / below) if below else None
+        out[name] = {"session_start_tokens": mean("start_tokens", "starts"), "context_per_request_tokens": mean("context_tokens", "requests"),
+                     "reloaded_after_breaks_per_message_tokens": mean("reloaded_tokens", "messages"), "active_days": len(group), "messages": messages, "usd_per_message": round(cost / messages, 3) if messages else None,
+                     "models_percent": {m: round(100 * v / cost) for m, v in models.most_common(3)}}
+    a, b = out["before"], out["after"]
+    if min(a["active_days"], b["active_days"]) < 5 or min(a["messages"], b["messages"]) < 50:
+        return {**out, "result": "too little data"}
+
+    def change(first, second):
+        rate = [(sum(c["cost"] for c in g) + 1e-9) / (sum(c["messages"] for c in g) + 1e-9) for g in (first, second)]
+        return math.log(rate[1] / rate[0])
+    seen = change(*groups)
+    out["change_percent"] = round(100 * (math.exp(seen) - 1), 1)
+    # Deal the same days into two random groups many times: how often is the gap at least this large by chance?
+    everything, rng, tries = groups[0] + groups[1], random.Random(1), 2000
+    hits = 0
+    for _ in range(tries):
+        rng.shuffle(everything)
+        hits += abs(change(everything[:len(groups[0])], everything[len(groups[0]):])) >= abs(seen)
+    out["chance_percent"] = round(100 * hits / tries, 1)
+    out["result"] = ("lower" if seen < 0 else "higher") if out["chance_percent"] <= 5 else "no clear difference"
+    return out
+
+
+def show_comparison(c):
+    print(f"\nBefore and after {c['changed']} (that day itself is left out)")
+    for name in ("before", "after"):
+        s = c[name]
+        each = f"${s['usd_per_message']:.2f} per message" if s["usd_per_message"] is not None else "no messages"
+        print(f"  {name:<7}{s['active_days']:>3} active days  {s['messages']:>6,} messages  {each}  "
+              + ", ".join(f"{m} {p}%" for m, p in s["models_percent"].items()))
+    for key, label in (("session_start_tokens", "Size of a new session"), ("context_per_request_tokens", "Context per request"),
+                       ("reloaded_after_breaks_per_message_tokens", "Reloaded after breaks, per message")):
+        first, second = c["before"][key], c["after"][key]
+        if first is not None and second is not None:
+            print(f"  {label}: {first:,} -> {second:,} tokens")
+    if c["result"] == "too little data":
+        print("  Too little data: at least 5 active days and 50 messages are needed on each side.")
+        return
+    print(f"  Change per message: {c['change_percent']:+.1f}%. A gap this large appears by chance in {c['chance_percent']}% of random splits.")
+    print({"lower": "  Result: lower, beyond the usual ups and downs.", "higher": "  Result: higher, beyond the usual ups and downs.",
+           "no clear difference": "  Result: no clear difference. Do not count this as a saving."}[c["result"]])
+    print("  This shows that something changed, not why: other work, models or effort settings also move the cost.\n"
+          "  All models are counted at one price list. A saving under about 30% is usually too small to see in a month.")
 
 
 def advice(s):
@@ -244,13 +347,24 @@ def main(argv=None):
     ap.add_argument("--project", default="", help="only folders whose name contains this")
     ap.add_argument("--names", action="store_true", help="show project folder names on screen")
     ap.add_argument("--save", metavar="FILE", help="save the numbers as JSON (never with names)")
+    ap.add_argument("--changed", metavar="YYYY-MM-DD", help="compare before and after this date; --days counts back from it")
     ap.add_argument("--folder", help=argparse.SUPPRESS)
     args = ap.parse_args(argv)
+    changed = None
+    if args.changed:
+        try:
+            changed = datetime.strptime(args.changed, "%Y-%m-%d").date()
+        except ValueError:
+            ap.error("--changed needs a date such as 2026-12-15")
     root = Path(args.folder) if args.folder else Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "projects"
     if not root.is_dir():
         print(f"Stopped: no Claude Code sessions found in {root}", file=sys.stderr)
         return 2
-    total, projects = analyse(root, time.time() - args.days * 86400 if args.days > 0 else 0, args.project)
+    since = time.time() - args.days * 86400 if args.days > 0 else 0
+    if changed and since:
+        since = datetime(changed.year, changed.month, changed.day).timestamp() - args.days * 86400
+    total, projects = analyse(root, since, args.project)
+    comparison = compare(total["days"], changed, args.days or 10 ** 6) if changed else None
     whole = summarise(total)
     if not whole:
         print("No requests with a known price in this period.")
@@ -260,6 +374,8 @@ def main(argv=None):
     show(whole, "All projects")
     for i, (name, s) in enumerate(ranked[:5] if len(ranked) > 1 else [], 1):
         show(s, name if args.names else f"Project {i}")
+    if comparison:
+        show_comparison(comparison)
     print("\nWhere to start")
     for tip in advice(whole):
         print("  - " + tip)
@@ -272,6 +388,8 @@ def main(argv=None):
     if args.save:
         out = {"token_report": VERSION, "days": args.days, "prices_read": PRICES_READ, "all": whole,
                "projects": [s for _, s in ranked]}
+        if comparison:
+            out["comparison"] = comparison
         Path(args.save).write_text(json.dumps(out, indent=2) + "\n", encoding="utf-8")
         print(f"Saved: {args.save} (numbers only)")
     return 0

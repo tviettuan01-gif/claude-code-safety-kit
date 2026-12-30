@@ -12,6 +12,9 @@
 | 2026-12-30 | `memory_budget.py --auto` in the same session | Windows 11 | 3.12.10 | 21 old log entries archived at the end of the turn, all 31 still there |
 | 2026-12-30 | `handover.py` at the end of a turn, live, with a lower limit | Windows 11 | 3.12.10 | Claude was asked once and wrote a 53-line note with rules, reasons and open work |
 | 2026-12-30 | `handover.py` through `/compact` and `/clear`, live | Windows 11 | 3.12.10 | The summary kept rules, reasons and open work; the empty session found the note from "continue the unfinished work" and did the right task |
+| 2026-12-30 | `token_report.py --changed` with made-up change dates on real sessions | Windows 11 | 3.12.10 | Never reported a saving that was not there. With a simulated saving it found 20% in 3 of 10 cases, 30% in 9 of 10 |
+
+`/memory-quiz`: the first live run showed that it needs a new session; this is now checked by the skill. A full before and after run has not been done yet.
 
 The other parts of `handover.py` (reopened session, `--pause`) have automated tests with simulated input. They have not been tried in a live session yet.
 

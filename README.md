@@ -17,6 +17,11 @@ python token_report.py
 ```
 Adds up the session files on your computer and shows the share of each cost: re-reading the conversation, reloading an old session after a break, new content, answers, subagents, and `CLAUDE.md`. It prints numbers only: no chat text, file names or commands, and projects appear as "Project 1". `--save report.json` writes the same numbers so you can send them to someone. Shares use API list prices; subscription limits may count differently.
 
+After a change, `python token_report.py --changed 2026-12-15` compares the days before and after that date: cost per message, size of a new session, context per request, and reloads after breaks. It counts every model at one price list and says so when the difference is no larger than your usual ups and downs. Claude Code deletes old sessions after 30 days by default, so run it in time.
+
+## Does Claude still know the rules?
+`/memory-quiz write`, then `/memory-quiz before`, clean up, and `/memory-quiz after`. It asks a fresh Claude ten questions about your project and shows which rule got lost. Start each run in a new session. Copy `.claude/skills/memory-quiz` into your project first.
+
 ## What fills a new session?
 ```
 python context_check.py
@@ -67,7 +72,7 @@ With `--pause` it also holds your first message once after a break of over an ho
 Each session has its own note in `docs/claude/handover/`, ignored by git. Delete old ones when you like. Claude Code also has its own idle compaction; this works next to it.
 
 ## Also included
-`CLAUDE.md.template`, a ready `.claude/settings.json`, and three skills: `/release-notes`, `/review-diff`, `/write-tests`. To use them, copy them into your project. On macOS and Linux, change `"python"` to `"python3"` in the copied `settings.json` (`hygiene.py hooks` does this for you).
+`CLAUDE.md.template`, a ready `.claude/settings.json`, and four skills: `/release-notes`, `/review-diff`, `/write-tests` and `/memory-quiz`. To use them, copy them into your project. On macOS and Linux, change `"python"` to `"python3"` in the copied `settings.json` (`hygiene.py hooks` does this for you).
 
 ## Limits
 - Hooks and deny rules catch common mistakes. They are not a sandbox: a script can still open a denied file. For a hard limit, turn on the Claude Code sandbox and keep secrets out of the repo.
